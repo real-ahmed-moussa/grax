@@ -102,6 +102,7 @@ class grax:
             Lst[it] = Lst[it].astype(object)
 
         g_line_id = 0
+        pts = {}    # (x, y) -> node ID, so lines that share a point share the node
 
 
         # ------------------------------------
@@ -111,13 +112,16 @@ class grax:
             # Create undirected links within the same list item
             for i in range(len(Lst[itm])):
                 node_id, x, y = Lst[itm][i]
-                G.add_node(f'r_{g_line_id}_{node_id}', x=x, y=y)
+                if (x, y) not in pts:
+                    pts[(x, y)] = f'r_{g_line_id}_{node_id}'
+                    G.add_node(pts[(x, y)], x=x, y=y)
                 # Replace original node_id with the new prefixed one
-                Lst[itm][i][0] = f'r_{g_line_id}_{node_id}'
+                Lst[itm][i][0] = pts[(x, y)]
             
             # Create edges between consecutive points along this line
             for j in range(len(Lst[itm])-1): 
-                G.add_edge(Lst[itm][j][0], Lst[itm][j+1][0])
+                if Lst[itm][j][0] != Lst[itm][j+1][0]:
+                    G.add_edge(Lst[itm][j][0], Lst[itm][j+1][0])
         
             g_line_id +=1
 
@@ -125,6 +129,8 @@ class grax:
         # ------------------------------------
         # PART 2: Detect intersections
         # ------------------------------------
+        cuts = {}    # (line, segment) -> nodes that split the segment
+
         for i in range(len(Lst) - 1):
             intersection_id = 0
             for j in range(i + 1, len(Lst)):
@@ -150,46 +156,32 @@ class grax:
                         
                         # Handle intersections
                         if not intersection.is_empty:
-                            # For now we assume simple point intersections
-                            intersect_x, intersect_y = intersection.x, intersection.y
-                            intersect_node_id = f'is_{i}_{j}_{intersection_id}'
-                            intersection_id +=1
+                            # A point has one coordinate, an overlap has two (its ends)
+                            for x, y in intersection.coords:
+                                if (x, y) not in pts:
+                                    pts[(x, y)] = f'is_{i}_{j}_{intersection_id}'
+                                    G.add_node(pts[(x, y)], x=x, y=y)
+                                    intersection_id +=1
 
-                            # Add intersection node
-                            G.add_node(intersect_node_id, x=intersect_x, y=intersect_y)
+                                cuts.setdefault((i, i1), set()).add((x, y))
+                                cuts.setdefault((j, i2), set()).add((x, y))
 
-                            # --- FIRST LINE ---
-                            # Connect intersection with neighboring nodes
-                            G.add_edge(intersect_node_id, item1_coords_pointID[i1])
-                            G.add_edge(intersect_node_id, item1_coords_pointID[i1+1])
-                            
-                            # Remove direct edge between neighbors (split by intersection)
-                            if G.has_edge(item1_coords_pointID[i1], item1_coords_pointID[i1+1]):
-                                G.remove_edge(item1_coords_pointID[i1], item1_coords_pointID[i1+1])
-                            
-                            # Insert the new node data at the specified index
-                            Lst[i] = np.insert(
-                                                Lst[i],
-                                                i1+1,
-                                                [intersect_node_id, intersect_x, intersect_y],
-                                                axis=0
-                                            )
-                            
-                            # --- SECOND LINE ---
-                            # Add edges from intersection point to second line's neighboring points
-                            G.add_edge(intersect_node_id, item2_coords_pointID[i2])
-                            G.add_edge(intersect_node_id, item2_coords_pointID[i2+1])
-                            
-                            if G.has_edge(item2_coords_pointID[i2], item2_coords_pointID[i2+1]):
-                                G.remove_edge(item2_coords_pointID[i2], item2_coords_pointID[i2+1])
-                                
-                            # Add the intersection point to the second line list
-                            Lst[j] = np.insert(
-                                                Lst[j],
-                                                i2+1,
-                                                [intersect_node_id, intersect_x, intersect_y],
-                                                axis=0
-                                            )
+
+        # ------------------------------------
+        # PART 3: Split segments at intersections
+        # ------------------------------------
+        for (ln, seg), nodes in cuts.items():
+            id1, x1, y1 = Lst[ln][seg]
+            id2, x2, y2 = Lst[ln][seg+1]
+
+            # Order the nodes along the segment
+            path = sorted(nodes | {(x1, y1), (x2, y2)}, key=lambda p: (p[0]-x1)**2 + (p[1]-y1)**2)
+            
+            if len(path) > 2:
+                if G.has_edge(id1, id2):
+                    G.remove_edge(id1, id2)
+                for a, b in zip(path, path[1:]):
+                    G.add_edge(pts[a], pts[b])
         
         # Store for later inspection
         self.graph_ = G
